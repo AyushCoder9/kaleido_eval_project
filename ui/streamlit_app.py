@@ -619,7 +619,7 @@ with tab_demo:
                  "text": t["text"]}
                 for i, t in enumerate(demo["turns"])
             ]
-            with st.spinner(f"Scoring "{demo['title']}"…"):
+            with st.spinner(f"Scoring '{demo['title']}'…"):
                 try:
                     result = _score_api(st.session_state.api_url, turns_payload, conv_id)
                     st.session_state.demo_results[key] = result
