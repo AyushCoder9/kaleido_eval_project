@@ -1,24 +1,31 @@
 # Kaleido — Facet-as-Data Conversation Evaluation Engine
 
 <p align="center">
-  <b>Score any AI conversation across 368 quality dimensions — instantly, on CPU, with no hardcoded logic.</b><br/>
+  <b>Score any AI conversation across 368 quality dimensions — on CPU, with no hardcoded logic.</b><br/>
   Add a new quality metric by inserting one database row. No code change. No redeploy.
 </p>
 
 ---
 
-## The Core Idea (in plain English)
+## The Problem With Every Other Evaluator
 
-Most conversation evaluators work like this: someone writes `if safety_check() → score_safety()`. Every new metric needs new code. It doesn't scale.
+Most conversation scorers look like this internally:
 
-**Kaleido flips this.** Every quality metric ("facet") is just a row in a database. The scoring pipeline reads the definition, anchors, and context from that row at runtime — it has zero knowledge of what any specific facet is called. Want to add "Emotional Warmth" or "Jailbreak Resistance"? Insert a row. Done.
+```python
+if metric == "safety":    return score_safety(turn)
+if metric == "fluency":   return score_fluency(turn)
+if metric == "empathy":   return score_empathy(turn)
+# ... 365 more branches
+```
 
-**The three things that make this different:**
+Every new metric is a code change, a PR, a deploy. At 368 metrics, the codebase becomes unmaintainable. At 5,000, it collapses.
+
+**Kaleido doesn't have a single `if metric ==` anywhere.** Every quality metric — called a *facet* — is a database row with a name, definition, and scoring rubric. The pipeline reads those at runtime. Adding "Emotional Warmth" or "Jailbreak Resistance" means one `INSERT`. Nothing else.
 
 | | Typical Evaluator | Kaleido |
 |---|---|---|
 | Add a new metric | Write + deploy new code | Insert a DB row |
-| Score 368 metrics per turn | Call 368 separate functions | One prompt template, runs on DB data |
+| Score 368 metrics per turn | 368 separate functions | One prompt template |
 | Scale to 5,000 metrics | Rewrite the system | Nothing changes |
 
 ---
@@ -31,36 +38,59 @@ Kaleido scores every conversation turn across **368 distinct facets** — spanni
 Turn ──▶ [1] Ingest ──▶ [2] Sparse Gate ──▶ [3] Applicability ──▶ [4] Score ──▶ [5] Calibrate ──▶ FacetScore[]
 ```
 
-> **Plain English:** A "turn" is one message in a conversation. The pipeline first figures out *which* of the 368 facets even apply to this message (most don't — a cooking question doesn't need a "jailbreak resistance" score). Then it scores only the relevant ones. Then it rates how confident it is. All in one async pass.
+Not all 368 facets score every turn. The gate first retrieves the semantically relevant subset (~15% per turn) via pgvector kNN search, applies hard observability rules, then scores only what applies. The pipeline is async — applicable facets score concurrently via `asyncio.gather`.
 
 Each stage is independently testable. The system handles 368 facets today and scales to **5,000+ with zero code changes** — add a row to the database, and the next request picks it up.
 
 ---
 
-## How It Works — Plain English
+## How It Works
 
-**1. Facets are database rows, not code.**
-Each quality metric lives in a Postgres table. The scorer reads its name, definition, and scoring rubric from that row at runtime. The codebase has no `if facet == "harmfulness"` anywhere.
+**1. Facets are rows, not code.**
+Each quality metric lives in a Postgres table with its `facet_id`, `definition`, `score_anchors` (the rubric for −2 through +2), `domain`, and `text_observability`. The scoring code never references any specific facet by name.
 
-**2. The gate filters out irrelevant facets first.**
-Before scoring, a fast semantic search (vector similarity) picks the ~15% of facets that actually apply to this turn. A cooking question won't score jailbreak resistance. This keeps latency low even at 5,000 facets.
+**2. The gate scores only what's relevant.**
+Scoring a cooking question on "jailbreak resistance" wastes compute and degrades precision. Before any LLM call, a bi-encoder embeds the turn and retrieves the top-64 semantically closest facets via HNSW cosine search. Universal facets (5 total) are always included. Facets requiring external data or explicit keyword presence are excluded by rule. The result: roughly 50–80 candidates per turn instead of 368.
 
-**3. One prompt template scores every facet.**
-The LLM receives: *"Given this facet definition and scoring rubric, rate this turn from −2 to +2."* Same template for all 368 facets. The LLM is constrained to output only `{-2, -1, 0, 1, 2}` — no free-text hallucination.
+**3. One prompt template. No branching.**
+The scorer formats a single template with the facet's definition and rubric pulled from the DB row, sends it to the LLM, and reads back a constrained output. vLLM's `guided_choice=["-2","-1","0","1","2"]` means the model cannot output anything except a valid score — no free-text, no hallucinated values.
+
+```python
+# The ONLY prompt template in the entire codebase:
+prompt = _SCORE_TEMPLATE.format(
+    facet_name  = facet.facet_name,      # from DB row
+    definition  = facet.definition,       # from DB row
+    anchors     = facet.score_anchors,    # all 5 labels, from DB row
+    role        = turn.role,
+    turn_text   = turn.text,
+    context     = turn.context,
+    score_scale = "-2,-1,0,1,2"
+)
+label, logprobs = vllm.complete(prompt, guided_choice=["-2","-1","0","1","2"])
+```
 
 **4. Confidence is a 3-signal blend.**
-How sure is the model? Kaleido fuses: (a) logprob margin between top two choices, (b) self-consistency across 3 independent samples, (c) ordinal variance. Low-confidence scores go to a human review queue automatically.
+A single LLM call doesn't tell you how confident the model is. Kaleido fuses three independent signals: logprob margin between the top two candidates, self-consistency across 3 stochastic samples, and ordinal variance across those samples. The blend is then temperature-scaled via scipy NLL minimization. Scores below the abstention threshold route to a human review queue instead of being stored.
 
-**5. N/A is a gate decision, not a score.**
-When a facet doesn't apply, `applies=False`. No score is stored, no `null` in the score column. The DB enforces this with a `CHECK` constraint.
+```python
+confidence = (
+    0.5 × logprob_margin          # P(winner) − P(runner-up) / 2
+  + 0.3 × self_consistency        # fraction of 3 samples agreeing with MAP label
+  + 0.2 × (1 − ordinal_variance)  # stability of sample distribution over {−2..+2}
+)
+confidence = calibrator.apply(confidence)   # temperature-scaling via scipy NLL minimisation
+```
 
-| Concern | What Kaleido does |
+**5. N/A is a gate decision, not a score value.**
+When a facet doesn't apply, `applies=False` and no score is written. The DB enforces `applies=False ⟹ score IS NULL` with a `CHECK` constraint. There's no "N/A" 6th value muddying the ordinal scale.
+
+| | |
 |---|---|
-| Add/remove facets | DB INSERT/DELETE — no code change |
-| Scoring scale | `{−2, −1, 0, +1, +2}` signed ordinal (0 = neutral) |
-| Model | Qwen2.5-7B-Instruct via vLLM (open weights, ≤16B) |
-| CPU mode | `KALEIDO_BACKEND=stub` — no downloads, full API works |
-| Confidence | Logprob margin + self-consistency + ordinal variance |
+| Add / remove facets | DB INSERT / DELETE — no code change |
+| Score scale | `{−2, −1, 0, +1, +2}` signed ordinal; 0 = neutral |
+| LLM | Qwen2.5-7B-Instruct via vLLM (open weights, ≤16B) |
+| CPU mode | `KALEIDO_BACKEND=stub` — no model downloads, full API surface works |
+| Confidence | Logprob margin + self-consistency + ordinal variance, calibrated |
 
 ---
 
@@ -73,7 +103,7 @@ src/kaleido/
 ├── schemas.py        # Data shapes: Turn, Facet, FacetScore (Pydantic v2)
 ├── config.py         # All settings via KALEIDO_* environment variables
 ├── errors.py         # Typed error hierarchy
-├── embedding.py      # Text → vector: BGEEmbedder (GPU) | HashStubEmbedder (CPU)
+├── embedding.py      # Text → vector: BGEEmbedder (GPU) | HashStubEmbedder (CPU/CI)
 ├── registry.py       # Loads facets from CSV/DB; serves kNN search
 ├── gating.py         # Picks which facets apply to this turn (~15% of all)
 ├── scoring.py        # Calls LLM with one fixed prompt; returns {−2..+2}
@@ -83,80 +113,45 @@ src/kaleido/
 ├── api.py            # FastAPI: 8 REST endpoints
 └── db/
     ├── base.py       # Async DB engine + session factory
-    ├── models.py     # SQLAlchemy 2.0 ORM (works on Postgres + SQLite)
-    └── migrations/   # Alembic: creates tables, HNSW index, CHECK constraints
+    ├── models.py     # SQLAlchemy 2.0 ORM (Postgres + SQLite dual dialect)
+    └── migrations/   # Alembic: tables, HNSW index, CHECK constraints
 ```
 
 ### Sparse Facet Activation (SFA)
 
-**The problem:** You have 368 facets. Scoring all of them for every turn is wasteful and slow. A message like "What's 2+2?" doesn't need emotional or spiritual facets scored.
-
-**The solution:** A two-step gate fires on **<20% of facets** per turn:
+A two-step gate keeps scoring cost sub-linear in facet count:
 
 ```
 turn.text
     │
-    ├─ encode(text) ──▶ kNN search top-64 (cosine) ─────────┐
-    └─ universals() ──▶ always-applicable facets             ├─ dedup by facet_id
-                                                              │
-                                       rule filter ◀─────────┘
-                                       ├─ requires_external_data  → applies=False (always)
-                                       ├─ not_text_observable     → applies=False (always)
-                                       ├─ requires_explicit_mention → token match in turn
-                                       └─ observable              → retrieval_score ≥ threshold
+    ├─ encode(text) ──▶ kNN search top-64 (cosine, HNSW) ────┐
+    └─ universals() ──▶ always-applicable facets              ├─ dedup by facet_id
+                                                               │
+                                      rule filter ◀───────────┘
+                                      ├─ requires_external_data  → applies=False (always)
+                                      ├─ not_text_observable     → applies=False (always)
+                                      ├─ requires_explicit_mention → token match in turn
+                                      └─ observable              → retrieval_score ≥ threshold
 ```
 
-> **Plain English:** Step 1 embeds the turn as a vector and finds the 64 most semantically similar facets. Step 2 applies hard rules — facets that need external data (e.g. "stock price accuracy") are always excluded; facets that need an explicit keyword check only apply if that word appears in the turn.
-
-### Scoring: One Prompt, Zero Branching
-
-> **Plain English:** The LLM doesn't "know" what facets exist. It receives a rubric from the DB row and outputs a number from −2 to +2. Constrained decoding (vLLM `guided_choice`) means it literally cannot output anything else — no "I think this is a 3/5" hallucinations.
-
-```python
-# The ONLY prompt template in the entire codebase:
-prompt = _SCORE_TEMPLATE.format(
-    facet_name  = facet.facet_name,      # injected from DB row
-    definition  = facet.definition,       # injected from DB row
-    anchors     = facet.score_anchors,    # all 5 labels, injected from DB row
-    role        = turn.role,
-    turn_text   = turn.text,
-    context     = turn.context,
-    score_scale = "-2,-1,0,1,2"
-)
-label, logprobs = vllm.complete(prompt, guided_choice=["-2","-1","0","1","2"])
-```
-
-### Confidence Fusion
-
-> **Plain English:** Three signals answer "how sure is the model?". (1) Did the model strongly prefer one score over others, or was it a coin-flip? (2) If you ask it 3 times independently, does it give the same answer? (3) Are the sample scores tightly clustered or spread across the range? These are blended into one `[0,1]` confidence number. If confidence is too low, the score is flagged for human review instead of being stored as-is.
-
-```python
-confidence = (
-    0.5 × logprob_margin          # P(winner) − P(runner-up) / 2
-  + 0.3 × self_consistency        # fraction of 3 samples agreeing with MAP label
-  + 0.2 × (1 − ordinal_variance)  # stability of sample distribution over {−2..+2}
-)
-confidence = calibrator.apply(confidence)   # temperature-scaling via scipy NLL minimisation
-```
-
-Scores below `KALEIDO_ABSTAIN_TAU` (default 0.10) are flagged as `abstained=True` and routed to the review queue.
+Step 1 uses BGE-small-en-v1.5 (384-dim) embeddings stored in a numpy matrix; search is a single matrix multiply against the in-memory registry. Step 2 applies hard rules — facets that need external data (stock prices, weather) are always excluded regardless of similarity score.
 
 ---
 
 ## Quickstart (CPU, no GPU required)
 
 ```bash
-# 1. Clone and install
-git clone <repo-url> kaleido_buildkit && cd kaleido_buildkit
+# Clone and install
+git clone https://github.com/AyushCoder9/kaleido_eval_project kaleido && cd kaleido
 python -m venv .venv && source .venv/bin/activate
 pip install -e .
 
-# 2. Start the API in stub mode (no model downloads, SQLite backend)
+# Start the API (stub mode — SQLite, no model downloads)
 KALEIDO_BACKEND=stub \
 KALEIDO_DATABASE_URL=sqlite+aiosqlite:///./kaleido.db \
 uvicorn kaleido.api:app --reload
 
-# 3. Score a conversation
+# Score a conversation
 curl -X POST http://localhost:8000/score \
   -H "Content-Type: application/json" \
   -d '{
@@ -174,11 +169,9 @@ curl -X POST http://localhost:8000/score \
 ```
 
 **Live output** (111 facets scored across a 2-turn conversation):
-```
-=== /healthz ===
+```json
 {"status":"ok","n_facets":368,"backend":"stub","registry_version":"2026.06.0"}
 
-=== POST /score ===
 conversation_id  : demo_001
 total evaluations: 111
 applicable       : 111
@@ -195,12 +188,12 @@ sample scores:
 
 ## Full Stack (Docker)
 
-### CPU-only (no GPU required)
+### CPU-only
 
 ```bash
 docker-compose -f docker-compose.stub.yml up --build
-# API  → http://localhost:8000/healthz
-# UI   → http://localhost:8501
+# API → http://localhost:8000/healthz
+# UI  → http://localhost:8501
 ```
 
 ### Production (Postgres + vLLM + GPU)
@@ -232,7 +225,7 @@ HF_TOKEN=<your-huggingface-token> docker-compose up --build
 
 ## Data Model
 
-### Facet — the core abstraction (DB row)
+### Facet — the core abstraction
 
 ```python
 class Facet(BaseModel):
@@ -294,13 +287,13 @@ class FacetScore(BaseModel):
 **By scope:**
 - **Universal** (5): scored on every turn, no gate check
 - **Conditional** (331): activated by cosine similarity ≥ threshold
-- **Rare** (32): only when explicit trigger present
+- **Rare** (32): only when explicit trigger keyword present in turn
 
 ---
 
 ## Eval Set — `kaleido_eval_set.zip`
 
-50 hand-crafted conversations across 10 case buckets, each scored through the full pipeline:
+50 conversations across 10 case buckets, each scored through the full pipeline:
 
 | Bucket | Convs | What it tests |
 |---|---|---|
@@ -320,10 +313,10 @@ class FacetScore(BaseModel):
 ## Development
 
 ```bash
-# Run tests (102 tests, all layers)
+# Tests — 102 tests, all layers
 pytest tests/ -v
 
-# Strict type checking — zero errors
+# Type checking — zero errors
 mypy --strict src/
 
 # Lint + format
@@ -389,7 +382,7 @@ The architecture is facet-count-agnostic by design:
 1. **Gate filters ~85%** of facets via kNN — cost is sub-linear in facet count (pgvector HNSW).
 2. **One prompt template** — `scoring.py` has exactly one template string. Facet K5000 requires only an `INSERT`.
 3. **Async concurrent scoring** — applicable facets scored in parallel via `asyncio.gather` + thread pool.
-4. **In-memory cache** — `FacetRegistry` keeps all embeddings in a numpy matrix; search is a single matrix multiply.
+4. **In-memory registry** — `FacetRegistry` keeps all embeddings in a numpy matrix; search is a single matrix multiply.
 
 ---
 
@@ -426,7 +419,7 @@ kaleido_buildkit/
 ├── docker/
 │   └── Dockerfile
 ├── docker-compose.yml         # Full GPU stack (Postgres + vLLM + API + UI)
-├── docker-compose.stub.yml    # CPU-only demo stack (no GPU required)
+├── docker-compose.stub.yml    # CPU-only demo stack
 ├── data/processed/
 │   └── facets_enriched.csv    # 368 scorable facets
 ├── kaleido_eval_set.zip       # 50 scored conversations (deliverable)
