@@ -82,6 +82,8 @@ class FacetScore(BaseModel):
     """The output of scoring one (turn, facet) pair."""
 
     facet_id: str
+    facet_name: str = ""
+    domain: str = ""
     turn_id: str
     # False means the gate determined this facet is not evidenced by the turn.
     applies: bool

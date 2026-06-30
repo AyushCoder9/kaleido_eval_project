@@ -127,6 +127,8 @@ class EvaluationPipeline:
 
         return FacetScore(
             facet_id=facet.facet_id,
+            facet_name=facet.facet_name,
+            domain=facet.domain,
             turn_id=turn.turn_id,
             applies=True,
             score=None if abstained else label,
