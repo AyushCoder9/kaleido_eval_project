@@ -426,3 +426,9 @@ kaleido_buildkit/
 ├── alembic.ini
 └── pyproject.toml
 ```
+
+## Web showcase
+
+The `web/` directory contains a static, deployable explorer for the bundled evaluation set. It lets visitors browse conversations and filter facet results. The examples were generated with the stub backend: their scores and confidence values are placeholders, not validated model predictions. The showcase does not connect to the FastAPI service or run live inference. For an interactive scoring service, follow the API setup in Quickstart above.
+
+To preview the showcase locally, run `python -m http.server 3000 --directory web` and open `http://localhost:3000`.
