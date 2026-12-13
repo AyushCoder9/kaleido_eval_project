@@ -155,11 +155,11 @@ def _build_prompt(turn: Turn, facet: Facet) -> str:
 
 def _parse_label(raw: str) -> int:
     """Extract the integer label from a raw model output string."""
-    m = re.search(r"-?[012]", raw.strip())
-    if not m:
-        return 0
-    val = int(m.group())
-    return val if val in VALID_LABELS else 0
+    first_line = raw.strip().splitlines()[0].strip() if raw.strip() else ""
+    if not re.fullmatch(r"-?[012]", first_line):
+        raise ScoringError("Model returned an invalid ordinal label")
+    return int(first_line)
+
 
 
 def _extract_evidence(raw_output: str, turn_text: str) -> str | None:
@@ -188,6 +188,7 @@ class OrdinalScorer:
         facet: Facet,
         *,
         seed: int = 0,
+        temperature: float | None = None,
     ) -> tuple[int, dict[int, float], str | None]:
         """Score one (turn, facet) pair.
 
@@ -198,7 +199,7 @@ class OrdinalScorer:
         """
         prompt = _build_prompt(turn, facet)
         raw_label, str_logprobs = self._backend.score_one(
-            prompt, seed=seed, temperature=self._temperature
+            prompt, seed=seed, temperature=self._temperature if temperature is None else temperature
         )
         label = _parse_label(raw_label)
         # Convert str keys to int.
@@ -223,16 +224,11 @@ class OrdinalScorer:
         base_seed: int = 0,
     ) -> list[int]:
         """Generate multiple stochastic samples for self-consistency confidence."""
-        orig_temp = self._temperature
-        self._temperature = temperature
-        samples: list[int] = []
-        try:
-            for i in range(n_samples):
-                label, _, _ = self.score(turn, facet, seed=base_seed + i)
-                samples.append(label)
-        finally:
-            self._temperature = orig_temp
-        return samples
+        return [
+            self.score(turn, facet, seed=base_seed + i, temperature=temperature)[0]
+            for i in range(n_samples)
+        ]
+
 
 
 def make_scorer(backend: Literal["stub", "vllm"], **kwargs: object) -> OrdinalScorer:

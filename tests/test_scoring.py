@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from kaleido.errors import ScoringError
 from kaleido.schemas import Facet, Turn
 from kaleido.scoring import (
     VALID_LABELS,
@@ -50,12 +51,16 @@ class TestParseLabel:
             ("1", 1),
             ("2", 2),
             ("  2  ", 2),
-            ("label: -1", -1),
-            ("garbage", 0),
         ],
     )
     def test_parse(self, raw: str, expected: int) -> None:
         assert _parse_label(raw) == expected
+
+
+    @pytest.mark.parametrize("raw", ["garbage", "label: -1", "12", "", "-0.5"])
+    def test_invalid_output_fails_closed(self, raw: str) -> None:
+        with pytest.raises(ScoringError):
+            _parse_label(raw)
 
 
 class TestExtractEvidence:
@@ -96,3 +101,19 @@ class TestOrdinalScorer:
         samples = scorer.score_samples(sample_turn, sample_facet, n_samples=3)
         assert len(samples) == 3
         assert all(s in VALID_LABELS for s in samples)
+
+    def test_sampling_does_not_change_shared_default_temperature(
+        self, sample_turn: Turn, sample_facet: Facet
+    ) -> None:
+        class RecordingBackend(StubBackend):
+            temperatures: list[float] = []
+
+            def score_one(self, prompt: str, *, seed: int, temperature: float) -> tuple[str, dict[str, float]]:
+                self.temperatures.append(temperature)
+                return super().score_one(prompt, seed=seed, temperature=temperature)
+
+        backend = RecordingBackend()
+        scorer = OrdinalScorer(backend, temperature=0.0)
+        scorer.score_samples(sample_turn, sample_facet, n_samples=2, temperature=0.7)
+        scorer.score(sample_turn, sample_facet)
+        assert backend.temperatures == [0.7, 0.7, 0.0]
