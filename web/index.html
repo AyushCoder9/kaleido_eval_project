@@ -1,1 +1,136 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Explore Kaleido's conversation evaluation pipeline and example results."><title>Kaleido — Conversation evaluation, made visible</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="#">◈ <span>kaleido</span></a><nav><a href="#explore">Explore examples</a><a href="#how">How it works</a><a href="https://github.com/AyushCoder9/kaleido_eval_project">GitHub ↗</a></nav></header><main><section class="hero"><div><div class="eyebrow">◉ &nbsp; CONVERSATION EVALUATION ENGINE</div><h1>See the <em>reasoning</em><br>behind the score.</h1><p>Explore how Kaleido evaluates conversations across hundreds of quality dimensions—and knows when to defer a judgment.</p><a class="button" href="#explore">Explore the evaluation <span>↗</span></a><p class="note">An interactive showcase of precomputed examples, not live AI inference.</p></div><div class="orb"><div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div><div class="orbcore">◈</div><span class="orb-label">ONE CONVERSATION<br><b>many dimensions.</b></span></div></section><section class="stats"><div><b>368</b><span>quality facets</span></div><div><b>05</b><span>pipeline stages</span></div><div><b>50</b><span>example conversations</span></div><div><b>−2 → +2</b><span>ordinal scoring scale</span></div></section><section id="explore" class="section"><div class="sectionhead"><div><span class="eyebrow">01 / EXPLORE</span><h2>One conversation.<br>Many perspectives.</h2></div><p>Choose an example to inspect its conversation and the facet-level results produced by Kaleido's test backend.</p></div><div class="notice"><strong>STUB BACKEND</strong> &nbsp; These are precomputed test outputs, not model judgments. Scores and confidence values are placeholders and must not be interpreted as meaningful evaluation results.</div><div class="workspace"><aside><div class="label">EXAMPLE CASES</div><label for="cases">Choose a conversation</label><select id="cases"></select><div class="info"><span>CASE CATEGORY</span><strong id="category">—</strong></div><div class="info"><span>FACET RESULTS</span><strong id="count">—</strong></div><div class="info"><span>BACKEND</span><strong>Stub / test</strong></div></aside><article><div class="label">CONVERSATION</div><div id="turns"></div><div class="resulthead"><div><div class="label">FACET RESULTS</div><h3>Inside the evaluation</h3></div><label>Filter <input id="search" placeholder="Search facets"></label></div><div id="results"></div><button id="more" class="more">Show more results ↓</button></article></div></section><section class="section how" id="how"><span class="eyebrow">02 / THE SYSTEM</span><h2>From conversation<br>to evidence.</h2><div class="steps"><div><i>01</i><h3>Ingest</h3><p>Organise a conversation into individual turns.</p></div><div><i>02</i><h3>Select</h3><p>Find relevant facets using a data-driven registry and gate.</p></div><div><i>03</i><h3>Score</h3><p>Apply a shared rubric to eligible facets.</p></div><div><i>04</i><h3>Review</h3><p>Route uncertain results for human review or abstain.</p></div></div><p class="disclaimer">The deployed showcase is a static explorer. The repository includes a separate FastAPI scoring backend; this page does not send text to it.</p></section></main><footer><a class="brand" href="#">◈ kaleido</a><span>Built by Ayush Kumar Singh</span><a href="https://github.com/AyushCoder9/kaleido_eval_project">View source ↗</a></footer><script src="app.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f4f6f3" />
+    <meta name="description" content="Review customer-support replies against your policies with evidence-backed AI scoring." />
+    <title>Kaleido — Support quality, made reviewable</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="site-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Kaleido home"><span class="brand-mark">k</span><span>Kaleido</span><span class="brand-divider"></span><span class="brand-sub">Support QA</span></a>
+        <nav class="top-nav" aria-label="Main navigation">
+          <button class="nav-button active" data-view="review">Review</button>
+          <button class="nav-button" data-view="history">History <span id="history-count" class="nav-count">0</span></button>
+        </nav>
+        <div class="top-actions">
+          <div class="service-state"><span class="status-dot" id="service-dot"></span><span id="service-label">Connecting</span></div>
+          <button id="account-button" class="account-button"><span class="account-avatar">A</span><span id="account-label">Sign in</span></button>
+        </div>
+      </header>
+
+      <main>
+        <section class="intro-row">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-line"></span> CUSTOMER SUPPORT REVIEW WORKSPACE</div>
+            <h1>Make every reply<br /><span>worth trusting.</span></h1>
+            <p class="intro-copy">Check a support response against the customer's request and your own playbook. Every score comes with a reason, a source excerpt, and a practical next step.</p>
+          </div>
+          <aside class="product-note">
+            <div class="note-glyph">✳</div>
+            <div><span class="note-title">Grounded in your context</span><p>Add your policy or reference notes. Kaleido will not invent a policy when you leave it blank.</p></div>
+          </aside>
+        </section>
+
+        <div class="workspace-bar">
+          <div class="workspace-tabs" role="tablist" aria-label="Workspace view">
+            <button class="workspace-tab active" data-view="review" role="tab" aria-selected="true"><span class="tab-icon">⌁</span> Review a reply</button>
+            <button class="workspace-tab" data-view="history" role="tab" aria-selected="false"><span class="tab-icon">◷</span> Review history</button>
+          </div>
+          <div class="usage-wrap" id="usage-wrap" hidden>
+            <div class="usage-label"><span>DAILY REVIEWS</span><strong id="usage-text">—</strong></div>
+            <div class="usage-track"><span id="usage-bar"></span></div>
+          </div>
+        </div>
+
+        <section id="review-view" class="review-layout view-panel" aria-label="Review a support reply">
+          <div class="input-panel panel">
+            <div class="panel-heading">
+              <div><div class="section-kicker">NEW REVIEW <span class="live-mark"></span></div><h2>Set the context</h2></div>
+              <button id="load-example" class="text-button">Load example <span>↗</span></button>
+            </div>
+            <form id="evaluation-form">
+              <label class="field-label" for="review-title">Case label <span>OPTIONAL</span></label>
+              <input class="text-input title-input" id="review-title" maxlength="100" placeholder="e.g. Refund request · order 482" autocomplete="off" />
+
+              <label class="field-label" for="customer-message">Customer message <span id="customer-count">0 / 4,000</span></label>
+              <textarea class="text-area" id="customer-message" maxlength="4000" rows="4" placeholder="What did the customer ask or explain?" required></textarea>
+
+              <label class="field-label" for="agent-reply">Agent reply <span id="reply-count">0 / 4,000</span></label>
+              <textarea class="text-area reply-area" id="agent-reply" maxlength="4000" rows="5" placeholder="Paste the reply you want to review." required></textarea>
+
+              <details class="policy-details" open>
+                <summary id="policy-label"><span>Reference notes or policy</span><span class="optional-label">OPTIONAL <i>⌄</i></span></summary>
+                <textarea class="text-area policy-area" id="policy-context" aria-labelledby="policy-label" maxlength="4000" rows="3" placeholder="Paste the specific policy, knowledge-base excerpt, or facts this reply should follow."></textarea>
+                <p class="field-hint">Only the context you provide is used. No hidden company policy is assumed.</p>
+              </details>
+
+              <div class="criteria-header"><div><span class="field-label">Review criteria</span><p>Choose 3 or more lenses for this review.</p></div><span id="criteria-count" class="criteria-count">5 selected</span></div>
+              <div id="criteria-list" class="criteria-list" aria-label="Review criteria"></div>
+
+              <div class="privacy-note"><span class="privacy-icon">◈</span><span><strong>Sent to Gemini, saved to your account.</strong> Kaleido masks common email, phone, and card-like patterns before processing; your redacted review is saved in your private history until you delete it. Avoid passwords, health data, or highly sensitive customer records—masking is not compliance-grade de-identification.</span></div>
+              <button id="evaluate-button" class="primary-button" type="submit"><span class="button-label">Review this reply</span><span class="button-icon">↗</span></button>
+              <p class="form-footnote">AI review is advisory, not a final decision. Each account can run up to <strong>8 reviews per day</strong>; the shared service cap is 50/day.</p>
+            </form>
+          </div>
+
+          <section class="results-panel panel" aria-live="polite" aria-label="Evaluation results">
+            <div id="empty-result" class="empty-result">
+              <div class="empty-art" aria-hidden="true"><span class="art-orbit orbit-one"></span><span class="art-orbit orbit-two"></span><span class="art-core">k</span><span class="art-spark spark-one">✳</span><span class="art-spark spark-two">·</span></div>
+              <div class="section-kicker">EVIDENCE-FIRST REVIEW</div>
+              <h2>Your review<br />will appear here.</h2>
+              <p>Scores explain what is working, quote the reply itself, and show where a reviewer should take a closer look.</p>
+              <div class="result-legend"><span><i class="legend-dot mint"></i> Evidence-backed</span><span><i class="legend-dot amber"></i> Needs attention</span></div>
+            </div>
+            <div id="loading-result" class="loading-result" hidden>
+              <div class="loader-orbit"><span></span><i></i></div>
+              <div class="section-kicker">READING THE CONVERSATION</div>
+              <h2>Checking the details.</h2>
+              <p>Comparing the reply with the request and the context you provided.</p>
+              <div class="loading-steps"><span class="step-done">Context loaded</span><span class="step-current">Scoring criteria</span><span>Preparing evidence</span></div>
+            </div>
+            <div id="evaluation-result" hidden></div>
+          </section>
+        </section>
+
+        <section id="history-view" class="history-view view-panel" hidden>
+          <div class="history-heading"><div><div class="section-kicker">YOUR WORKSPACE</div><h2>Review history</h2><p>Saved reviews belong to your account. Remove a case whenever you no longer need it.</p></div><button id="clear-history" class="quiet-button" hidden>Clear history</button></div>
+          <div id="history-list" class="history-list"></div>
+        </section>
+
+        <section class="trust-strip">
+          <div class="trust-item"><span class="trust-symbol">01</span><div><strong>One conversation at a time</strong><span>Simple, scoped, and easy to inspect.</span></div></div>
+          <div class="trust-item"><span class="trust-symbol">02</span><div><strong>Evidence, not just a score</strong><span>Unsupported excerpts are discarded.</span></div></div>
+          <div class="trust-item"><span class="trust-symbol">03</span><div><strong>Your data stays yours</strong><span>Owner-scoped history with delete controls.</span></div></div>
+        </section>
+      </main>
+
+      <footer class="footer"><a class="brand footer-brand" href="/"> <span class="brand-mark">k</span><span>Kaleido</span></a><span>Support quality, made reviewable.</span><div><a href="https://github.com/AyushCoder9/kaleido_eval_project" target="_blank" rel="noreferrer">Source ↗</a><span class="footer-dot">·</span><span>Gemini output is a suggestion, not a verdict.</span></div></footer>
+    </div>
+
+    <dialog id="auth-dialog" class="auth-dialog">
+      <form method="dialog" class="dialog-close-form"><button class="icon-button" aria-label="Close sign-in dialog">×</button></form>
+      <div class="auth-brand"><span class="brand-mark">k</span><span>Kaleido</span></div>
+      <div class="section-kicker">YOUR PRIVATE REVIEW SPACE</div>
+      <h2 id="auth-title">Welcome back.</h2>
+      <p id="auth-description">Sign in to run evaluations and keep your review history.</p>
+      <form id="auth-form" class="auth-form">
+        <label class="field-label" for="auth-email">Email</label><input class="text-input" id="auth-email" type="email" autocomplete="email" required />
+        <label class="field-label" for="auth-password">Password</label><input class="text-input" id="auth-password" type="password" minlength="8" autocomplete="current-password" required />
+        <label id="auth-name-wrap" class="field-label" for="auth-name" hidden>Your name<input class="text-input" id="auth-name" type="text" autocomplete="name" maxlength="80" /></label>
+        <div id="auth-error" class="auth-error" role="alert" hidden></div>
+        <button id="auth-submit" class="primary-button" type="submit"><span>Sign in</span><span class="button-icon">↗</span></button>
+      </form>
+      <p class="auth-switch"><span id="auth-switch-copy">New to Kaleido?</span> <button id="auth-switch" class="inline-button">Create an account</button></p>
+      <p class="auth-privacy">By continuing, you agree not to submit passwords or sensitive customer records.</p>
+    </dialog>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
