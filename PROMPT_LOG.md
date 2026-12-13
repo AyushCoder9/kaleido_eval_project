@@ -1,5 +1,7 @@
 # Kaleido — Prompt Log
 
+> **Historical development log:** prompts below record the original Python facet-scoring engine build. They are not a record of the current support QA workspace implementation; see [README.md](README.md).
+
 > Every prompt used to build this project, start to finish. Raw, in order.
 
 ---

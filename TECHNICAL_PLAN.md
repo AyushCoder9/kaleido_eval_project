@@ -1,5 +1,7 @@
 # Kaleido — Technical Plan
 
+> **Historical design document:** this plan describes Kaleido's original Python facet-scoring research engine. It is not the architecture of the current customer-support QA web product. See [README.md](README.md) and [DEPLOYMENT.md](DEPLOYMENT.md) for the current Vercel app.
+
 **A production-grade benchmark engine that scores every conversation turn on
 thousands of facets (linguistic quality, pragmatics, safety, emotion, and more)
 by activating only the few facets that actually apply — each score carrying a

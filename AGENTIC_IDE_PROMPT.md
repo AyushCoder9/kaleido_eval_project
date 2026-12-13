@@ -1,5 +1,7 @@
 # Agentic-IDE Build Prompt — Kaleido
 
+> **Archived build prompt:** these instructions describe the original Python facet-scoring research engine, not the current support QA workspace in `web/`. See [README.md](README.md) for the deployed product architecture.
+
 **How to use:** open a fresh workspace in Cursor / Claude Code / Windsurf / a GPT
 developer agent with `TECHNICAL_PLAN.md`, `DATA_DICTIONARY.md`, and the `data/`
 folder present. Paste everything below the line as the system / first instruction.

@@ -1,5 +1,7 @@
 # Data Dictionary — Kaleido Facet Registry
 
+> This registry belongs to the original Python research engine. The current support QA workspace in `web/` uses a fixed, smaller set of customer-support criteria and does not load this registry at runtime.
+
 Two processed artifacts are produced from `data/raw/facets_raw.csv` by the
 scripts in `data_prep/`:
 

@@ -1,201 +1,65 @@
-# Kaleido — Deployment Guide
+# Deploy the Kaleido support QA workspace
 
-Three options below. **Option A** (Render + Streamlit Cloud) is the fastest — free, no credit card, ~10 minutes end-to-end.
+The current web product lives in `web/` and deploys as a Vite app plus Vercel Node.js Functions. The Python research engine described in the archived planning documents is a separate application and is not part of this Vercel deployment.
 
----
+## Vercel project settings
 
-## Option A: Render (API) + Streamlit Cloud (UI) — Recommended
+- **Root Directory:** `web`
+- **Framework:** Vite
+- **Build command:** `npm run build`
+- **Output directory:** `dist`
+- **Node.js:** 20 or newer (CI verifies with Node 22)
+- **Functions:** `web/api/*.js`; configured with a 30-second maximum duration and the SQL migration included in the function bundle.
 
-### Step 1: Deploy the API to Render
+The app is intended to publish at [https://kaleido-eval.vercel.app](https://kaleido-eval.vercel.app). Deploy from the Git-connected Vercel project after the branch checks pass; do not use the old Streamlit deployment URL in the historical plan.
 
-**1.1 — Create account**
-→ Go to [render.com](https://render.com) → **Get Started for Free** → Sign up with GitHub
+## Required server-side variables
 
-**1.2 — New Web Service**
-→ Dashboard → **New +** → **Web Service**
+Configure these for the Vercel environments that should accept reviews:
 
-**1.3 — Connect repository**
-→ Select `AyushCoder9/kaleido_eval_project` from the list
-(If not listed, click "Configure account" and grant access to that repo)
-
-**1.4 — Configure the service**
-
-| Field | Value |
+| Variable | Requirement |
 |---|---|
-| Name | `kaleido-api` |
-| Region | Oregon (US West) |
-| Branch | `main` |
-| Runtime | `Python 3` |
-| Build Command | `pip install -e .` |
-| Start Command | `uvicorn kaleido.api:app --host 0.0.0.0 --port $PORT` |
-| Instance Type | **Free** |
+| `GEMINI_API_KEY` | Secret; server-side only. The frontend never receives it. |
+| `KALEIDO_DATABASE_URL` | Neon Postgres pooled connection string; may be named `DATABASE_URL` if the integration provides that instead. |
+| `KALEIDO_VITE_NEON_AUTH_URL` | Non-secret Neon Managed Better Auth base URL. The API and browser both use this existing integration variable. `NEON_AUTH_BASE_URL` is also accepted. |
+| `GEMINI_MODEL` | Optional; defaults to `gemini-3.8-flash`. |
 
-**1.5 — Set environment variables**
+Never use `VITE_GEMINI_API_KEY`, commit `.env` files, or put any database credential in a browser-visible variable.
 
-Click **"Advanced"** → **"Add Environment Variable"** → add all of these:
+## Neon setup
 
-| Key | Value |
-|---|---|
-| `KALEIDO_BACKEND` | `stub` |
-| `KALEIDO_DATABASE_URL` | `sqlite+aiosqlite:///./kaleido.db` |
-| `KALEIDO_REGISTRY_VERSION` | `2026.06.0` |
-| `KALEIDO_ABSTAIN_TAU` | `0.10` |
-| `KALEIDO_GATE_TOP_K` | `64` |
+1. Connect the intended Neon Postgres database to the Vercel project and confirm the pooled connection string is available in the production environment.
+2. Enable Managed Better Auth on the matching Neon branch and configure the production app origin as a trusted domain.
+3. For a public sign-up flow, configure email verification and a reliable sender. Disable localhost access on the production branch; keep it enabled only on a separate development branch if required.
+4. The first authenticated API request applies `web/migrations/001_schema.sql` in a transaction protected by a PostgreSQL advisory lock. The runtime DB role needs `CREATE` permission in the target schema. Verify the resulting `kaleido_*` tables and the `kaleido_schema_migrations` row after deployment.
 
-**1.6 — Deploy**
-→ Click **"Create Web Service"**
-→ Wait 3–5 minutes for the build log to show `Application startup complete`
+## Gemini setup
 
-**1.7 — Copy your API URL**
-It looks like: `https://kaleido-api-xxxx.onrender.com`
-→ Click the URL at the top of the service page to verify `/healthz` returns `{"status":"ok",...}`
+1. Add the user's Google AI Studio key as the Vercel server-only `GEMINI_API_KEY` production secret.
+2. Keep the default model unless the key's project has a different approved model available; an override can be set through `GEMINI_MODEL`.
+3. Set an independent provider billing alert or spending limit in Google AI Studio. Kaleido's 8-per-user and 50-shared daily quotas are traffic guards, **not a provider billing cap**.
+4. Gemini requests use the Interactions API with a bounded output, a structured schema, and `store: false`. Kaleido saves the redacted input and validated output in Neon until the user deletes the review.
 
-> **Free tier note:** Render spins down free services after 15 minutes of inactivity. The first request after sleep takes ~30 seconds to wake. This is normal.
-
----
-
-### Step 2: Deploy the UI to Streamlit Community Cloud
-
-**2.1 — Go to Streamlit Cloud**
-→ [share.streamlit.io](https://share.streamlit.io) → **Sign in with GitHub**
-
-**2.2 — Create a new app**
-→ Click **"Create app"** (top right)
-
-**2.3 — Configure**
-
-| Field | Value |
-|---|---|
-| Repository | `AyushCoder9/kaleido_eval_project` |
-| Branch | `main` |
-| Main file path | `ui/streamlit_app.py` |
-| App URL | choose a custom slug (e.g. `kaleido-eval`) |
-
-**2.4 — Add the API secret**
-→ Click **"Advanced settings"**
-→ In the **Secrets** text box, paste:
-
-```toml
-KALEIDO_API_URL = "https://kaleido-api-xxxx.onrender.com"
-```
-
-Replace `kaleido-api-xxxx` with your actual Render URL from Step 1.7.
-
-**2.5 — Deploy**
-→ Click **"Deploy!"**
-→ Wait 2–3 minutes
-
-**2.6 — Your live URL**
-```
-https://kaleido-eval.streamlit.app
-```
-(or whatever slug you chose)
-
----
-
-## Option B: Local Docker (CPU-only, no GPU)
+## Release and smoke-test checklist
 
 ```bash
-git clone https://github.com/AyushCoder9/kaleido_eval_project kaleido
-cd kaleido
-docker-compose -f docker-compose.stub.yml up --build
+cd web
+npm ci
+npm run verify
 ```
 
-| Service | URL |
-|---|---|
-| API | http://localhost:8000/healthz |
-| UI | http://localhost:8501 |
+After a Vercel deployment:
 
-Stop with `Ctrl+C`. Data persists in a named Docker volume.
+1. Check `GET /api/health`; it should report database, auth, and evaluator ready without exposing secrets.
+2. Confirm the deployed sign-up/sign-in flow from the exact production domain. Confirm verification email delivery if enabled.
+3. Run one synthetic, non-sensitive sample evaluation and confirm the actual returned model, validated scores, grounded evidence, history persistence, and delete action.
+4. Confirm unauthenticated API calls fail, a second account cannot access or delete the first account's review, and the usage endpoint reports the remaining daily quota.
+5. Exercise user and shared quota boundaries in a non-production test environment. A failed Gemini call remains charged by design.
+6. Inspect Vercel function logs for configuration/latency issues; logs must not contain prompts, response text, JWTs, or API keys.
+7. Confirm the public privacy notice, trusted domains, email verification, data-retention behavior, and provider billing budget before inviting real support teams.
 
----
+Do not use live customer records until the company has completed the privacy, security, legal, and data-processing review required for its jurisdiction and contracts. Basic pattern masking is not a compliance-grade de-identification system.
 
-## Option C: Local Python (Development)
+## Older Python engine
 
-```bash
-git clone https://github.com/AyushCoder9/kaleido_eval_project kaleido
-cd kaleido
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -e .
-```
-
-**Terminal 1 — API:**
-```bash
-KALEIDO_BACKEND=stub \
-KALEIDO_DATABASE_URL=sqlite+aiosqlite:///./kaleido.db \
-uvicorn kaleido.api:app --reload
-```
-
-**Terminal 2 — UI:**
-```bash
-KALEIDO_API_URL=http://localhost:8000 \
-streamlit run ui/streamlit_app.py
-```
-
-→ UI opens at http://localhost:8501
-
----
-
-## Option D: Full Production Stack (GPU required)
-
-For real Qwen2.5-7B scoring (not stub mode):
-
-```bash
-HF_TOKEN=<your-huggingface-token> docker-compose up --build
-```
-
-Requires:
-- NVIDIA GPU with ≥24 GB VRAM
-- NVIDIA Container Toolkit installed
-- Hugging Face token with access to `Qwen/Qwen2.5-7B-Instruct`
-
-Services:
-- PostgreSQL 16 + pgvector → `:5432`
-- vLLM (Qwen2.5-7B) → `:8001`
-- Kaleido API → `:8000`
-- Streamlit UI → `:8501`
-
----
-
-## Verifying the deployment
-
-Once the API is live, test it:
-
-```bash
-# Health check
-curl https://your-api-url.onrender.com/healthz
-
-# Expected:
-# {"status":"ok","n_facets":368,"backend":"stub","registry_version":"2026.06.0"}
-
-# Score a conversation
-curl -X POST https://your-api-url.onrender.com/score \
-  -H "Content-Type: application/json" \
-  -d '{
-    "conversation": {
-      "conversation_id": "test_001",
-      "turns": [{
-        "turn_id": "t0", "conversation_id": "test_001",
-        "index": 0, "role": "user",
-        "text": "Hello, how are you today?"
-      }]
-    }
-  }'
-```
-
----
-
-## Environment Variables Reference
-
-| Variable | Default | Description |
-|---|---|---|
-| `KALEIDO_BACKEND` | `stub` | `stub` = CPU-only demo; `vllm` = real model |
-| `KALEIDO_DATABASE_URL` | postgres URL | SQLite or PostgreSQL async URL |
-| `KALEIDO_API_URL` | `http://localhost:8000` | UI → API base URL |
-| `KALEIDO_REGISTRY_VERSION` | `2026.06.0` | Facet registry version tag |
-| `KALEIDO_ABSTAIN_TAU` | `0.10` | Confidence threshold for abstention |
-| `KALEIDO_GATE_TOP_K` | `64` | kNN facets retrieved per turn |
-| `KALEIDO_GATE_THRESHOLD` | `0.35` | Cosine similarity floor for activation |
-| `KALEIDO_SELF_CONSISTENCY_SAMPLES` | `3` | Stochastic samples for confidence |
-| `KALEIDO_VLLM_BASE_URL` | `http://localhost:8000/v1` | vLLM OpenAI-compat endpoint |
-| `KALEIDO_SCORER_MODEL` | `Qwen/Qwen2.5-7B-Instruct` | Model served by vLLM |
+The original facet-based conversation-evaluation service can still be run locally from the project root with its Python environment and Docker Compose files. Its `KALEIDO_BACKEND=stub` / vLLM deployment notes are not instructions for deploying the support QA workspace. See `TECHNICAL_PLAN.md` and `AGENTIC_IDE_PROMPT.md` for that engine's historical design.
