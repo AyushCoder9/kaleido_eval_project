@@ -22,20 +22,21 @@ export function database() {
 
 export async function ensureSchema(db = database()) {
   migration ??= (async () => {
-    const sql = readFileSync(fileURLToPath(new URL("../migrations/001_schema.sql", import.meta.url)), "utf8");
-    const client = await db.connect();
+    let client;
     try {
+      const sql = readFileSync(fileURLToPath(new URL("../migrations/001_schema.sql", import.meta.url)), "utf8");
+      client = await db.connect();
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(90427161)");
       await client.query(sql);
       await client.query("INSERT INTO kaleido_schema_migrations(version) VALUES (1) ON CONFLICT (version) DO NOTHING");
       await client.query("COMMIT");
     } catch (error) {
-      await client.query("ROLLBACK").catch(() => {});
+      if (client) await client.query("ROLLBACK").catch(() => {});
       migration = undefined;
       throw error;
     } finally {
-      client.release();
+      client?.release();
     }
   })();
   return migration;
